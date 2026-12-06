@@ -9,13 +9,16 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RUBRIC_CRITERIA } from '../data/curriculum';
+import { getDayScaffold } from '../data/practiceScaffolds';
 import { DAY_SAMPLES } from '../data/sampleSentences';
 import { PracticeSession, RubricScores, TrainingDay } from '../types';
+import { computeTakeXpBonus } from '../utils/gamification';
 import { getBestRecorderMime } from '../utils/pitchDetection';
 import { analyzeTranscript, formatDuration, getPaceAssessment } from '../utils/speechAnalysis';
 import { AudioVisualizer } from './AudioVisualizer';
 import { PacingTeleprompter } from './PacingTeleprompter';
 import { SampleReferencePanel } from './SampleReferencePanel';
+import { SentenceVocabBuilder } from './SentenceVocabBuilder';
 
 interface SpeechRecognitionEventLike {
   resultIndex: number;
@@ -46,12 +49,15 @@ interface SpeakingStudioProps {
   isCompleted: boolean;
   preferredWpm: number;
   initialNote: string;
+  draftLines: string[];
+  onDraftLinesChange: (lines: string[]) => void;
   onPreferredWpmChange: (wpm: number) => void;
   onSelectDay: (dayNumber: number) => void;
   onSaveSession: (session: PracticeSession, markDayComplete: boolean, note: string) => void;
 }
 
-type StudioTab = 'prompt' | 'sample' | 'teleprompter' | 'warmup';
+type StudioTab = 'read-vocab' | 'builder' | 'prompt' | 'sample-drill';
+type DrillSubTab = 'sample' | 'teleprompter' | 'warmup';
 
 const DEFAULT_RUBRIC: RubricScores = {
   clarity: 3,
@@ -66,11 +72,15 @@ export function SpeakingStudio({
   isCompleted,
   preferredWpm,
   initialNote,
+  draftLines,
+  onDraftLinesChange,
   onPreferredWpmChange,
   onSelectDay,
   onSaveSession,
 }: SpeakingStudioProps) {
-  const [activeTab, setActiveTab] = useState<StudioTab>('prompt');
+  const [activeTab, setActiveTab] = useState<StudioTab>('read-vocab');
+  const [drillSubTab, setDrillSubTab] = useState<DrillSubTab>('sample');
+  const scaffold = useMemo(() => getDayScaffold(day.day), [day.day]);
   const [isRecording, setIsRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [micError, setMicError] = useState<string | null>(null);
@@ -341,6 +351,15 @@ export function SpeakingStudio({
   ).toFixed(1);
 
   const handleSave = (markComplete: boolean) => {
+    const baseXp = markComplete && !isCompleted ? 100 : 40;
+    const { bonusXp, reasons } = computeTakeXpBonus({
+      wordCount: analysis.wordCount,
+      fillerCount: analysis.fillerCount,
+      wpm: analysis.wpm,
+      durationSec: elapsedSec,
+    });
+    const totalXp = baseXp + bonusXp;
+
     const session: PracticeSession = {
       id: `sess-${Date.now()}`,
       day: day.day,
@@ -354,12 +373,14 @@ export function SpeakingStudio({
       rubric: { ...rubric },
       reflection: reflection.trim(),
       transcript: combinedTranscript,
+      xpEarned: totalXp,
     };
     onSaveSession(session, markComplete, reflection.trim());
+    const bonusText = reasons.length > 0 ? ` (${reasons.join(' · ')})` : '';
     setSaveMessage(
       markComplete
-        ? `Day ${day.day} logged and marked complete.`
-        : `Practice take logged to your Day ${day.day} history.`
+        ? `Day ${day.day} complete! +${totalXp} XP earned${bonusText}.`
+        : `Take saved! +${totalXp} XP earned${bonusText}.`
     );
   };
 
@@ -422,10 +443,10 @@ export function SpeakingStudio({
               <div className="inline-flex flex-wrap items-center p-1 bg-[#F1F5F9] rounded-lg" role="tablist">
                 {(
                   [
-                    { id: 'prompt', label: 'Speaking Prompt' },
-                    { id: 'sample', label: 'Sample Sentences' },
-                    { id: 'teleprompter', label: 'Pacing Drill' },
-                    { id: 'warmup', label: 'Warm-Up' },
+                    { id: 'read-vocab', label: '1. Read & Vocab' },
+                    { id: 'builder', label: '2. Build Sentences' },
+                    { id: 'prompt', label: '3. Speak & Cues' },
+                    { id: 'sample-drill', label: 'Sample & Drill' },
                   ] as { id: StudioTab; label: string }[]
                 ).map((tab) => (
                   <button
@@ -449,6 +470,19 @@ export function SpeakingStudio({
               </span>
             </div>
 
+            {(activeTab === 'read-vocab' || activeTab === 'builder') && (
+              <SentenceVocabBuilder
+                mode={activeTab}
+                dayNumber={day.day}
+                frameworkName={day.frameworkName}
+                scaffold={scaffold}
+                draftLines={draftLines}
+                onDraftLinesChange={onDraftLinesChange}
+                onGoToBuilder={() => setActiveTab('builder')}
+                onReadyToSpeak={() => setActiveTab('prompt')}
+              />
+            )}
+
             {activeTab === 'prompt' && (
               <div className="space-y-6">
                 <div className="space-y-2">
@@ -458,16 +492,50 @@ export function SpeakingStudio({
                     </p>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('sample')}
+                      onClick={() => {
+                        setDrillSubTab('sample');
+                        setActiveTab('sample-drill');
+                      }}
                       className="text-xs font-semibold text-[#1D4ED8] hover:text-[#1E40AF] underline underline-offset-2 cursor-pointer"
                     >
-                      View &amp; Hear Sample Sentences
+                      View &amp; Hear Model Sample
                     </button>
                   </div>
                   <p className="font-display text-xl sm:text-2xl leading-[1.45] text-[#0F172A]">
                     {day.prompt}
                   </p>
                 </div>
+
+                {/* Pinned Custom Sentences built in Step 2 */}
+                {draftLines.some((l) => l.trim().length > 0) && (
+                  <div className="p-4 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#1D4ED8]">
+                        Your Built Speaking Cue Card
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('builder')}
+                        className="text-xs font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+                      >
+                        Edit Sentences
+                      </button>
+                    </div>
+                    <ol className="space-y-1.5 text-sm leading-relaxed text-[#0F172A]">
+                      {draftLines
+                        .map((line) => line.trim())
+                        .filter(Boolean)
+                        .map((line, i) => (
+                          <li key={`${i}-${line.slice(0, 12)}`}>
+                            <span className="font-mono-tabular text-xs font-semibold text-[#1D4ED8] mr-1.5">
+                              {i + 1}.
+                            </span>
+                            {line}
+                          </li>
+                        ))}
+                    </ol>
+                  </div>
+                )}
 
                 {/* Timed Framework Cue Track */}
                 <div className="space-y-2.5 pt-2 border-t border-[#E2E6EC]">
@@ -510,44 +578,71 @@ export function SpeakingStudio({
               </div>
             )}
 
-            {activeTab === 'sample' && DAY_SAMPLES[day.day] && (
-              <SampleReferencePanel
-                sample={DAY_SAMPLES[day.day]}
-                title={`Day ${day.day} Model Sample Response`}
-              />
-            )}
-
-            {activeTab === 'teleprompter' && (
-              <PacingTeleprompter
-                passage={day.drillPassage}
-                targetWpm={preferredWpm}
-                onTargetWpmChange={onPreferredWpmChange}
-                recommendedMin={day.targetWpmMin}
-                recommendedMax={day.targetWpmMax}
-              />
-            )}
-
-            {activeTab === 'warmup' && (
-              <div className="space-y-4">
-                <div className="space-y-1">
-                  <h3 className="text-base font-semibold text-[#0F172A]">{day.warmUpTitle}</h3>
-                  <p className="text-xs text-[#64748B]">
-                    Complete this quick mechanical reset before recording your primary take.
-                  </p>
-                </div>
-                <ol className="space-y-3">
-                  {day.warmUpSteps.map((step, idx) => (
-                    <li
-                      key={step}
-                      className="flex items-start gap-3 p-3.5 rounded-lg bg-[#F7F8FA] border border-[#E2E6EC]"
+            {activeTab === 'sample-drill' && (
+              <div className="space-y-5">
+                <div className="flex items-center gap-2 border-b border-[#E2E6EC] pb-3">
+                  {(
+                    [
+                      { id: 'sample', label: 'Model Sample' },
+                      { id: 'teleprompter', label: 'Pacing Teleprompter' },
+                      { id: 'warmup', label: '2-Min Warm-Up' },
+                    ] as { id: DrillSubTab; label: string }[]
+                  ).map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setDrillSubTab(sub.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        drillSubTab === sub.id
+                          ? 'bg-[#0F172A] text-white'
+                          : 'bg-[#F7F8FA] text-[#475569] hover:text-[#0F172A]'
+                      }`}
                     >
-                      <span className="font-mono-tabular text-xs font-semibold text-[#1D4ED8] pt-0.5 shrink-0">
-                        0{idx + 1}.
-                      </span>
-                      <span className="text-sm leading-relaxed text-[#334155]">{step}</span>
-                    </li>
+                      {sub.label}
+                    </button>
                   ))}
-                </ol>
+                </div>
+
+                {drillSubTab === 'sample' && DAY_SAMPLES[day.day] && (
+                  <SampleReferencePanel
+                    sample={DAY_SAMPLES[day.day]}
+                    title={`Day ${day.day} Model Sample Response`}
+                  />
+                )}
+
+                {drillSubTab === 'teleprompter' && (
+                  <PacingTeleprompter
+                    passage={day.drillPassage}
+                    targetWpm={preferredWpm}
+                    onTargetWpmChange={onPreferredWpmChange}
+                    recommendedMin={day.targetWpmMin}
+                    recommendedMax={day.targetWpmMax}
+                  />
+                )}
+
+                {drillSubTab === 'warmup' && (
+                  <div className="space-y-4">
+                    <div className="space-y-1">
+                      <h3 className="text-base font-semibold text-[#0F172A]">{day.warmUpTitle}</h3>
+                      <p className="text-xs text-[#64748B]">
+                        Complete this quick mechanical reset before recording your primary take.
+                      </p>
+                    </div>
+                    <ol className="space-y-3">
+                      {day.warmUpSteps.map((step, idx) => (
+                        <li
+                          key={step}
+                          className="flex items-start gap-3 p-3.5 rounded-lg bg-[#F7F8FA] border border-[#E2E6EC]"
+                        >
+                          <span className="font-mono-tabular text-xs font-semibold text-[#1D4ED8] pt-0.5 shrink-0">
+                            0{idx + 1}.
+                          </span>
+                          <span className="text-sm leading-relaxed text-[#334155]">{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -855,14 +950,14 @@ export function SpeakingStudio({
                 onClick={() => handleSave(true)}
                 className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
-                {isCompleted ? `Update Day ${day.day} Session` : `Log Take & Complete Day ${day.day}`}
+                {isCompleted ? `Save & Update Day ${day.day} (+40 XP)` : `Complete Day ${day.day} (+100 XP)`}
               </button>
               <button
                 type="button"
                 onClick={() => handleSave(false)}
                 className="w-full px-4 py-2 text-xs font-medium text-[#475569] bg-white border border-[#E2E6EC] hover:bg-[#F7F8FA] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
-                Save Practice Take Only
+                Save Practice Take (+40 XP)
               </button>
             </div>
 

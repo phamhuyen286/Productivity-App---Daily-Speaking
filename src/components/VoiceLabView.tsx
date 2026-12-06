@@ -54,47 +54,76 @@ const PITCH_SAMPLE_LINES = [
   'Most people rush through pauses; calm speakers let every point land.',
 ];
 
-export function VoiceLabView() {
+interface VoiceLabViewProps {
+  onCompleteWarmUp?: (drillName: string) => void;
+}
+
+export function VoiceLabView({ onCompleteWarmUp }: VoiceLabViewProps) {
   const [mode, setMode] = useState<LabMode>('pitch');
+  const [claimedNotice, setClaimedNotice] = useState<string | null>(null);
+
+  const handleClaimWarmUp = (label: string) => {
+    onCompleteWarmUp?.(label);
+    setClaimedNotice(`Nice work! +25 XP earned for ${label}.`);
+    window.setTimeout(() => setClaimedNotice(null), 3500);
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E2E6EC]">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-[#64748B]">
-            Vocal Mechanics Studio · Real-Time Pitch, Breath, Resonance &amp; Diction
+            Daily Voice Warm-Up · Pitch, Breathing, Resonance &amp; Clear Pronunciation
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-medium tracking-tight text-[#0F172A]">
             Voice Lab
           </h1>
         </div>
 
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#EAEFF5] rounded-lg" role="tablist">
-          {(
-            [
-              { id: 'pitch', label: 'Pitch Tracker' },
-              { id: 'breathing', label: 'Breathing' },
-              { id: 'resonance', label: 'Resonance' },
-              { id: 'diction', label: 'Tongue Twisters' },
-            ] as { id: LabMode; label: string }[]
-          ).map((tab) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#EAEFF5] rounded-lg" role="tablist">
+            {(
+              [
+                { id: 'pitch', label: 'Pitch' },
+                { id: 'breathing', label: 'Breathing' },
+                { id: 'resonance', label: 'Warm-Up' },
+                { id: 'diction', label: 'Tongue Twisters' },
+              ] as { id: LabMode; label: string }[]
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={mode === tab.id}
+                onClick={() => setMode(tab.id)}
+                className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === tab.id
+                    ? 'bg-white text-[#0F172A] shadow-xs'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {onCompleteWarmUp && (
             <button
-              key={tab.id}
               type="button"
-              role="tab"
-              aria-selected={mode === tab.id}
-              onClick={() => setMode(tab.id)}
-              className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                mode === tab.id
-                  ? 'bg-white text-[#0F172A] shadow-xs'
-                  : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
+              onClick={() => handleClaimWarmUp(`${mode} warm-up`)}
+              className="px-3.5 py-2 text-xs font-semibold text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {tab.label}
+              Finish Warm-Up (+25 XP)
             </button>
-          ))}
+          )}
         </div>
       </div>
+
+      {claimedNotice && (
+        <div className="p-3.5 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-xs font-medium text-[#065F46]">
+          {claimedNotice}
+        </div>
+      )}
 
       {mode === 'pitch' && <PitchTrackerPanel />}
       {mode === 'breathing' && <BreathingPacerPanel />}

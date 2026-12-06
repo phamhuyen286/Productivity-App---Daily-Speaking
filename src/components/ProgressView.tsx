@@ -1,14 +1,16 @@
-import { Check, Copy, Download, Trash2, Upload } from 'lucide-react';
+import { Award, Check, Copy, Download, Flame, Lock, Trash2, Upload } from 'lucide-react';
 import { ChangeEvent, useMemo, useRef, useState } from 'react';
 import { CURRICULUM_DAYS, RUBRIC_CRITERIA } from '../data/curriculum';
 import { UserProgressData } from '../types';
+import { computeBadges, getInterviewTrackStats, getSpeakerLevel } from '../utils/gamification';
 import { formatDuration } from '../utils/speechAnalysis';
-import { validateImportedBackup } from '../utils/storage';
+import { computeStreak, validateImportedBackup } from '../utils/storage';
 import { PWAInstallButton } from './PWAInstallBanner';
 
 interface ProgressViewProps {
   progress: UserProgressData;
   onOpenDay: (dayNumber: number) => void;
+  onOpenInterview: () => void;
   onDeleteSession: (sessionId: string) => void;
   onImportProgress: (data: UserProgressData) => void;
   onResetAllProgress: () => void;
@@ -31,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: npm install --legacy-peer-deps
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -49,6 +51,7 @@ jobs:
 export function ProgressView({
   progress,
   onOpenDay,
+  onOpenInterview,
   onDeleteSession,
   onImportProgress,
   onResetAllProgress,
@@ -60,6 +63,18 @@ export function ProgressView({
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
 
   const completedSet = useMemo(() => new Set(progress.completedDays), [progress.completedDays]);
+  const totalXp = progress.xp ?? 0;
+  const level = useMemo(() => getSpeakerLevel(totalXp), [totalXp]);
+  const streak = useMemo(
+    () => computeStreak(progress.sessions, progress.dailyLog),
+    [progress.sessions, progress.dailyLog]
+  );
+  const badges = useMemo(() => computeBadges(progress), [progress]);
+  const unlockedCount = badges.filter((b) => b.unlocked).length;
+  const interviewStats = useMemo(
+    () => getInterviewTrackStats(progress.completedInterviewIds ?? []),
+    [progress.completedInterviewIds]
+  );
 
   const totalSpokenSec = useMemo(
     () => progress.sessions.reduce((acc, s) => acc + s.durationSec, 0),
@@ -124,12 +139,12 @@ export function ProgressView({
       const text = typeof reader.result === 'string' ? reader.result : '';
       const validated = validateImportedBackup(text);
       if (!validated) {
-        setImportStatus({ kind: 'error', text: 'Invalid backup file. Please select a Cadence 30 JSON export.' });
+        setImportStatus({ kind: 'error', text: 'Invalid backup file. Please pick a Cadence 30 JSON file.' });
       } else {
         onImportProgress(validated);
         setImportStatus({
           kind: 'ok',
-          text: `Restored ${validated.completedDays.length} completed days and ${validated.sessions.length} sessions.`,
+          text: `Restored ${validated.completedDays.length} days, ${validated.sessions.length} takes, and ${validated.xp ?? 0} XP.`,
         });
       }
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -148,41 +163,135 @@ export function ProgressView({
   };
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
       <div className="space-y-1.5 pb-5 border-b border-[#E2E6EC]">
         <p className="text-xs font-medium text-[#64748B]">
-          Personal Training Ledger · Portable Local Storage &amp; GitHub Pages Hosting
+          Huyen’s Speaker Stats · Badges, Interview Readiness &amp; Private Backup
         </p>
         <h1 className="font-display text-2xl sm:text-3xl font-medium tracking-tight text-[#0F172A]">
-          Progress, History &amp; Self-Hosting
+          Progress &amp; Achievements
         </h1>
       </div>
 
-      {/* Top KPI Strip */}
+      {/* Top KPI Strip: Rank, Streak, Time, Speed */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4 bg-white border border-[#E2E6EC] rounded-xl p-6">
         <div className="space-y-1">
-          <p className="text-xs text-[#64748B]">Days Completed</p>
-          <p className="font-mono-tabular text-2xl font-medium text-[#0F172A]">
-            {progress.completedDays.length} <span className="text-sm text-[#94A3B8]">/ 30</span>
+          <p className="text-xs text-[#64748B]">Rank &amp; XP</p>
+          <p className="font-mono-tabular text-xl font-semibold text-[#1D4ED8]">
+            Lv {level.level} · {totalXp} XP
           </p>
+          <p className="text-xs text-[#475569]">{level.title}</p>
         </div>
         <div className="space-y-1">
-          <p className="text-xs text-[#64748B]">Total Spoken Time</p>
-          <p className="font-mono-tabular text-2xl font-medium text-[#0F172A]">
+          <p className="text-xs text-[#64748B]">Active Streak</p>
+          <p className="font-mono-tabular text-xl font-semibold text-[#B45309] inline-flex items-center gap-1.5">
+            <Flame className="w-4 h-4" />
+            {streak} {streak === 1 ? 'day' : 'days'}
+          </p>
+          <p className="text-xs text-[#475569]">{unlockedCount}/8 badges earned</p>
+        </div>
+        <div className="space-y-1">
+          <p className="text-xs text-[#64748B]">Total Speaking Time</p>
+          <p className="font-mono-tabular text-xl font-semibold text-[#0F172A]">
             {formatDuration(totalSpokenSec)}
           </p>
+          <p className="text-xs text-[#475569]">{progress.sessions.length} saved takes</p>
         </div>
         <div className="space-y-1">
-          <p className="text-xs text-[#64748B]">Average Pace</p>
-          <p className="font-mono-tabular text-2xl font-medium text-[#0F172A]">
+          <p className="text-xs text-[#64748B]">Average Speed</p>
+          <p className="font-mono-tabular text-xl font-semibold text-[#0F172A]">
             {avgWpm !== null ? `${avgWpm} WPM` : '—'}
           </p>
+          <p className="text-xs text-[#475569]">Goal: 125–145 WPM</p>
         </div>
-        <div className="space-y-1">
-          <p className="text-xs text-[#64748B]">Rubric Average</p>
-          <p className="font-mono-tabular text-2xl font-medium text-[#0F172A]">
-            {rubricAverages ? `${rubricAverages.overall.toFixed(1)} / 5.0` : '—'}
-          </p>
+      </section>
+
+      {/* Interview Readiness + Unlockable Badges */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Interview Readiness */}
+        <div className="lg:col-span-5 bg-white border border-[#E2E6EC] rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#0F172A]">Interview Track Readiness</h2>
+            <button
+              type="button"
+              onClick={onOpenInterview}
+              className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+            >
+              Practice Now
+            </button>
+          </div>
+
+          <div className="space-y-4">
+            {[
+              { label: 'Sales & Client Solutions', stat: interviewStats.sales },
+              { label: 'Technical / Data & AI', stat: interviewStats.technical },
+              { label: 'Leadership & Management', stat: interviewStats.leadership },
+            ].map((row) => {
+              const pct = Math.round((row.stat.done / row.stat.total) * 100);
+              return (
+                <div key={row.label} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#334155]">{row.label}</span>
+                    <span className="font-mono-tabular text-[#0F172A]">
+                      {row.stat.done} / {row.stat.total} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full bg-[#F1F5F9] rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#1D4ED8] rounded-full transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 8 Unlockable Badges */}
+        <div className="lg:col-span-7 bg-white border border-[#E2E6EC] rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#0F172A]">Achievement Badges</h2>
+            <span className="font-mono-tabular text-xs text-[#64748B]">
+              {unlockedCount} of {badges.length} unlocked
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {badges.map((badge) => (
+              <div
+                key={badge.id}
+                className={`p-3.5 rounded-lg border space-y-1.5 ${
+                  badge.unlocked
+                    ? 'bg-[#ECFDF5] border-[#A7F3D0]'
+                    : 'bg-[#F7F8FA] border-[#E2E6EC]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  {badge.unlocked ? (
+                    <Award className="w-4 h-4 text-[#059669]" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 text-[#94A3B8]" />
+                  )}
+                  <span
+                    className={`font-mono-tabular text-[10px] font-medium ${
+                      badge.unlocked ? 'text-[#059669]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    {badge.progressText}
+                  </span>
+                </div>
+                <p
+                  className={`text-xs font-semibold leading-snug ${
+                    badge.unlocked ? 'text-[#065F46]' : 'text-[#334155]'
+                  }`}
+                >
+                  {badge.title}
+                </p>
+                <p className="text-[11px] text-[#64748B] leading-snug">{badge.rule}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -190,8 +299,8 @@ export function ProgressView({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7 bg-white border border-[#E2E6EC] rounded-xl p-6 space-y-4">
           <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#0F172A]">30-Day Completion Map</h2>
-            <span className="text-xs text-[#64748B]">Click any day to open its studio</span>
+            <h2 className="text-sm font-semibold text-[#0F172A]">30-Day Speaking Map</h2>
+            <span className="text-xs text-[#64748B]">Tap any day to practice</span>
           </div>
           <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
             {CURRICULUM_DAYS.map((d) => {
@@ -215,7 +324,7 @@ export function ProgressView({
                     {done && <Check className="w-3 h-3 text-[#059669] stroke-[2.5]" />}
                   </div>
                   <span className="text-[10px] leading-tight line-clamp-1 opacity-80">
-                    P{d.phase}
+                    W{d.phase}
                   </span>
                 </button>
               );
@@ -224,18 +333,18 @@ export function ProgressView({
         </div>
 
         <div className="lg:col-span-5 bg-white border border-[#E2E6EC] rounded-xl p-6 space-y-4">
-          <h2 className="text-sm font-semibold text-[#0F172A]">Self-Assessment Profile</h2>
+          <h2 className="text-sm font-semibold text-[#0F172A]">Speaking Score Profile</h2>
           {!rubricAverages ? (
             <div className="py-6 space-y-3">
               <p className="text-xs leading-relaxed text-[#64748B]">
-                Your 5-axis profile builds automatically as you log practice takes in the Speaking Studio.
+                Your 5 speaking scores appear here automatically after you save your first practice take.
               </p>
               <button
                 type="button"
                 onClick={() => onOpenDay(1)}
                 className="px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors cursor-pointer"
               >
-                Log First Session
+                Start Day 1
               </button>
             </div>
           ) : (
@@ -263,27 +372,27 @@ export function ProgressView({
         </div>
       </section>
 
-      {/* Practice Session Ledger Table */}
+      {/* Practice Session Log Table */}
       <section className="bg-white border border-[#E2E6EC] rounded-xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E6EC]">
-          <h2 className="text-sm font-semibold text-[#0F172A]">Practice Session Log</h2>
+          <h2 className="text-sm font-semibold text-[#0F172A]">Practice History</h2>
           <span className="font-mono-tabular text-xs text-[#64748B]">
-            {progress.sessions.length} {progress.sessions.length === 1 ? 'entry' : 'entries'}
+            {progress.sessions.length} {progress.sessions.length === 1 ? 'take' : 'takes'}
           </span>
         </div>
 
         {progress.sessions.length === 0 ? (
           <div className="p-10 text-center space-y-3">
-            <p className="text-sm text-[#475569]">No practice sessions logged yet.</p>
+            <p className="text-sm text-[#475569]">No saved takes yet.</p>
             <p className="text-xs text-[#64748B]">
-              Record a take in Day 1 or Impromptu Roulette and save it to start tracking your pace and filler reduction.
+              Record a take in Day 1 or Interview Coach to start earning XP and tracking your speed and fillers.
             </p>
             <button
               type="button"
-              onClick={() => onOpenDay(1)}
+              onClick={onOpenInterview}
               className="px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors cursor-pointer"
             >
-              Open Day 1 Baseline
+              Try Your First Interview Answer
             </button>
           </div>
         ) : (
@@ -291,25 +400,17 @@ export function ProgressView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-[#E2E6EC] text-xs font-medium text-[#64748B] bg-[#F7F8FA]">
-                  <th className="py-3 px-5">Session</th>
+                  <th className="py-3 px-5">Practice</th>
                   <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4 text-right">Duration</th>
-                  <th className="py-3 px-4 text-right">Pace</th>
-                  <th className="py-3 px-4 text-right">Fillers / Hedges</th>
-                  <th className="py-3 px-4 text-right">Rubric</th>
-                  <th className="py-3 px-5 text-right">Actions</th>
+                  <th className="py-3 px-4 text-right">Time</th>
+                  <th className="py-3 px-4 text-right">Speed</th>
+                  <th className="py-3 px-4 text-right">Fillers</th>
+                  <th className="py-3 px-4 text-right">XP</th>
+                  <th className="py-3 px-5 text-right">Delete</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E6EC] text-xs">
                 {progress.sessions.map((session) => {
-                  const avg = (
-                    (session.rubric.clarity +
-                      session.rubric.pacing +
-                      session.rubric.fillerDiscipline +
-                      session.rubric.structure +
-                      session.rubric.authority) /
-                    5
-                  ).toFixed(1);
                   const isExpanded = expandedSessionId === session.id;
                   return (
                     <tr key={session.id} className="hover:bg-[#F7F8FA]/80 align-top">
@@ -325,7 +426,7 @@ export function ProgressView({
                           <div className="mt-2.5 space-y-2 text-xs text-[#475569] max-w-xl">
                             {session.reflection && (
                               <p>
-                                <strong className="text-[#0F172A]">Note:</strong> {session.reflection}
+                                <strong className="text-[#0F172A]">Notes:</strong> {session.reflection}
                               </p>
                             )}
                             {session.transcript && (
@@ -346,10 +447,10 @@ export function ProgressView({
                         {session.wpm > 0 ? `${session.wpm} WPM` : '—'}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono-tabular text-[#0F172A] whitespace-nowrap">
-                        {session.fillerCount} / {session.hedgeCount}
+                        {session.fillerCount}
                       </td>
-                      <td className="py-3.5 px-4 text-right font-mono-tabular text-[#0F172A] whitespace-nowrap">
-                        {avg}
+                      <td className="py-3.5 px-4 text-right font-mono-tabular font-medium text-[#B45309] whitespace-nowrap">
+                        +{session.xpEarned ?? 40}
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <button
@@ -374,10 +475,9 @@ export function ProgressView({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 bg-white border border-[#E2E6EC] rounded-xl p-6 space-y-5">
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-[#0F172A]">Local Data Backup</h2>
+            <h2 className="text-sm font-semibold text-[#0F172A]">Save or Move Your Progress</h2>
             <p className="text-xs leading-relaxed text-[#64748B]">
-              Because Cadence 30 runs purely as a static site with zero backend, all progress lives privately in
-              your browser. Export a JSON snapshot anytime to move devices or commit a backup.
+              Everything stays private on your device. Download a backup file anytime to move between laptop and iPhone.
             </p>
           </div>
 
@@ -388,7 +488,7 @@ export function ProgressView({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              Export JSON
+              Export Backup
             </button>
 
             <button
@@ -397,7 +497,7 @@ export function ProgressView({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#334155] bg-white border border-[#E2E6EC] hover:bg-[#F7F8FA] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              Import JSON
+              Import Backup
             </button>
             <input
               ref={fileInputRef}
@@ -427,11 +527,11 @@ export function ProgressView({
                 onClick={() => setConfirmReset(true)}
                 className="text-xs font-medium text-[#BE123C] hover:underline cursor-pointer"
               >
-                Reset all local progress
+                Reset all progress
               </button>
             ) : (
               <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                <span className="text-[#9F1239] font-medium">Clear all 30-day progress?</span>
+                <span className="text-[#9F1239] font-medium">Clear all saved progress?</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -457,10 +557,9 @@ export function ProgressView({
         <div className="lg:col-span-7 bg-white border border-[#E2E6EC] rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-[#0F172A]">Save in GitHub &amp; Install on iPhone (Huyen)</h2>
+              <h2 className="text-sm font-semibold text-[#0F172A]">GitHub Pages &amp; iPhone App</h2>
               <p className="text-xs leading-relaxed text-[#64748B]">
-                Push this project to GitHub to keep your code saved and automatically published over HTTPS, then
-                add that link to Huyen’s iPhone Home Screen in Safari for a full-screen offline iOS app.
+                Open your live GitHub Pages link in iPhone Safari and tap Share → Add to Home Screen to practice offline anytime.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -476,15 +575,9 @@ export function ProgressView({
             </div>
           </div>
 
-          <pre className="p-4 rounded-lg bg-[#0F172A] text-[#E2E8F0] font-mono-tabular text-xs leading-relaxed overflow-x-auto max-h-56">
+          <pre className="p-4 rounded-lg bg-[#0F172A] text-[#E2E8F0] font-mono-tabular text-xs leading-relaxed overflow-x-auto max-h-48">
             <code>{GITHUB_PAGES_WORKFLOW}</code>
           </pre>
-
-          <p className="text-xs text-[#475569] leading-relaxed">
-            1. Push this project to your GitHub repo.
-            2. On GitHub, open <strong className="text-[#0F172A]">Settings → Pages → Source: GitHub Actions</strong>, then create <code className="font-mono-tabular">.github/workflows/deploy.yml</code> in GitHub’s web editor using the YAML above.
-            3. Open your live <code className="font-mono-tabular">github.io</code> URL in <strong className="text-[#0F172A]">iPhone Safari</strong> and tap <strong className="text-[#0F172A]">Share → Add to Home Screen</strong>.
-          </p>
         </div>
       </section>
     </div>

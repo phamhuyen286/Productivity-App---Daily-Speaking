@@ -1,0 +1,6 @@
+{
+  "name": "Cadence 30",
+  "description": "A 30-day self-guided articulate communication and speaking training studio ready for GitHub Pages.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
